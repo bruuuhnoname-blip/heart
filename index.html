@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Для тебе</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050505;
+      color: #fff;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    #intro {
+      position: fixed;
+      inset: 0;
+      background: #050505;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      z-index: 10;
+      transition: opacity 0.6s ease;
+      cursor: pointer;
+    }
+    #intro.hide {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: #141414;
+      color: #fff;
+      border: 1.5px solid rgba(255, 92, 114, 0.7);
+      border-radius: 999px;
+      padding: 16px 36px;
+      font-family: inherit;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      box-shadow: 0 0 24px rgba(255, 92, 114, 0.25);
+      transition: transform 0.15s ease, background 0.2s ease, box-shadow 0.2s ease;
+    }
+    .btn:active {
+      transform: scale(0.95);
+      background: #8e0f2b;
+      box-shadow: 0 0 28px rgba(255, 92, 114, 0.55);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="intro">
+    <button class="btn" id="openBtn" type="button">Відкрити 🤍</button>
+  </div>
+
+  <canvas id="c"></canvas>
+
+  <script>
+    if (window.Telegram && window.Telegram.WebApp) {
+      const tg = window.Telegram.WebApp;
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor('#050505');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#050505');
+    }
+
+    const intro = document.getElementById('intro');
+    const openBtn = document.getElementById('openBtn');
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    const phrases = [
+      "I love you", "Te amo", "Je t'aime", "Ti amo", "Eu te amo",
+      "사랑해", "我爱你", "愛してる", "Kocham cię", "Σ' αγαπώ",
+      "Anh yêu em", "Miluji tě", "Szeretlek", "Te iubesc", "Volim te",
+      "Elsker dig", "Кохаю тебе", "Я тебя люблю", "Es tevi mīlu", "Ik hou van jou"
+    ];
+
+    const contourPhrases = [
+      "Te amo", "Ti amo", "사랑해", "我爱你", "愛してる", "Volim te",
+      "Je t'aime", "I love you", "Te iubesc", "Szeretlek", "Miluji tě"
+    ];
+
+    const tipPhrases = ["사랑해", "我爱你", "Te amo", "Ti amo"];
+    const colors = ["#ff5c72", "#e84a5f", "#ff8c94", "#d63447", "#ffffff"];
+
+    let started = false;
+    let items = [];
+    let contourLen = 0;
+    let shown = 0;
+    let lastTime = 0;
+    let pulse = 0;
+    let centerObj = null;
+
+    function rand(arr) {
+      return arr[Math.floor(Math.random() * arr.length)];
+    }
+
+    function getViewport() {
+      const w = window.innerWidth;
+      const h = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.viewportStableHeight)
+        ? Math.min(window.innerHeight, window.Telegram.WebApp.viewportStableHeight)
+        : window.innerHeight;
+      return { w, h };
+    }
+
+    function resize() {
+      const { w, h } = getViewport();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function heartXY(t) {
+      return {
+        x: 16 * Math.pow(Math.sin(t), 3),
+        y: -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))
+      };
+    }
+
+    function makeHeartPolygon(cx, cy, scale, count = 720) {
+      const poly = [];
+      for (let i = 0; i < count; i++) {
+        const t = (i / count) * Math.PI * 2;
+        const p = heartXY(t);
+        poly.push({ x: cx + p.x * scale, y: cy + p.y * scale });
+      }
+      return poly;
+    }
+
+    function getSpansAtY(poly, y) {
+      const xs = [];
+      const n = poly.length;
+      for (let i = 0; i < n; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % n];
+        if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+          const x = a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x);
+          xs.push(x);
+        }
+      }
+      xs.sort((p, q) => p - q);
+      const spans = [];
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        spans.push([xs[i], xs[i + 1]]);
+      }
+      return spans;
+    }
+
+    function subtractZone(spans, zLeft, zRight) {
+      const out = [];
+      for (const [l, r] of spans) {
+        if (r <= zLeft || l >= zRight) {
+          out.push([l, r]);
+        } else {
+          if (l < zLeft) out.push([l, zLeft]);
+          if (r > zRight) out.push([zRight, r]);
+        }
+      }
+      return out;
+    }
+
+    function rectsOverlap(r, list) {
+      for (const b of list) {
+        if (!(r.r < b.l || r.l > b.r || r.b < b.t || r.t > b.b)) return true;
+      }
+      return false;
+    }
+
+    function fillSpanEvenly(l, r, y, fontSize, gap, pool, blocked) {
+      const avail = r - l;
+      if (avail < 26) return [];
+      ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
+
+      const picked = [];
+      let usedW = 0;
+      let tries = 0;
+
+      while (tries < 25) {
+        tries++;
+        const text = pool[Math.floor(Math.random() * pool.length)];
+        const tw = ctx.measureText(text).width;
+        const addW = picked.length > 0 ? gap + tw : tw;
+        if (usedW + addW <= avail) {
+          picked.push({ text, tw });
+          usedW += addW;
+          tries = 0;
+        }
+      }
+
+      if (picked.length === 0) return [];
+
+      const extraGap = picked.length > 1
+        ? (avail - usedW) / (picked.length - 1)
+        : 0;
+      const startX = picked.length === 1
+        ? (l + r - picked[0].tw) / 2
+        : l;
+
+      const res = [];
+      let curX = startX;
+      for (const p of picked) {
+        const x = curX + p.tw / 2;
+        const rect = {
+          l: x - p.tw / 2 - 4,
+          r: x + p.tw / 2 + 4,
+          t: y - fontSize * 0.65,
+          b: y + fontSize * 0.65
+        };
+        if (!rectsOverlap(rect, blocked)) {
+          res.push({
+            text: p.text,
+            x,
+            y,
+            size: fontSize,
+            color: rand(colors),
+            alpha: 0,
+            target: 0.85,
+            phase: Math.random() * 6.28
+          });
+        }
+        curX += p.tw + gap + extraGap;
+      }
+      return res;
+    }
+
+    function build() {
+      const { w, h } = getViewport();
+      const cx = w / 2;
+
+      // Ширина серця = 32 * scale, висота = 29 * scale (від -12 до +17)
+      // Залишаємо безпечні поля по краях, щоб нічого не обрізалося
+      const safeW = w * 0.88;
+      const safeH = h * 0.82;
+      const scale = Math.min(safeW / 32, safeH / 29);
+
+      // Точне математичне центрування серця по вертикалі: (-12 + 17) / 2 = 2.5
+      const cy = h / 2 - scale * 2.55;
+
+      const minD = Math.min(w, h);
+      const contourSize = Math.max(9, Math.min(12, minD / 46));
+      const innerSize = Math.max(8, Math.min(10.5, minD / 50));
+
+      const contour = [];
+      const inner = [];
+
+      // 0. Центральний напис українською
+      const cText = "Я тебе кохаю";
+      const cSize = Math.max(20, Math.min(34, scale * 2.0));
+      const cY = cy + scale * 1.2;
+      ctx.font = `800 ${cSize}px system-ui, sans-serif`;
+      const cW = ctx.measureText(cText).width;
+      const cH = cSize * 1.25;
+      const zLeft = cx - cW / 2 - scale * 1.2;
+      const zRight = cx + cW / 2 + scale * 1.2;
+      const zTop = cY - cH / 2 - scale * 0.7;
+      const zBottom = cY + cH / 2 + scale * 0.7;
+      centerObj = { text: cText, x: cx, y: cY, size: cSize, alpha: 0 };
+
+      // 1. ІДЕАЛЬНО СИМЕТРИЧНИЙ КОНТУР ДО САМОГО ВІСТРЯ
+      const rightSamples = [];
+      for (let i = 0; i <= 360; i++) {
+        const t = (i / 360) * Math.PI;
+        const p = heartXY(t);
+        rightSamples.push({ x: cx + p.x * scale, y: cy + p.y * scale, dx: p.x * scale, t });
+      }
+
+      const arcStep = contourSize * 2.35;
+      const rightChosen = [rightSamples[0]];
+      let acc = 0;
+      for (let i = 1; i < rightSamples.length; i++) {
+        const prev = rightSamples[i - 1];
+        const curr = rightSamples[i];
+        acc += Math.hypot(curr.x - prev.x, curr.y - prev.y);
+        if (acc >= arcStep && i < rightSamples.length - 6) {
+          rightChosen.push(curr);
+          acc = 0;
+        }
+      }
+      rightChosen.push(rightSamples[rightSamples.length - 1]);
+
+      const rightContour = [];
+      const leftContour = [];
+      const placedContour = [];
+
+      function canPlaceContour(x, y, tw, th) {
+        const padX = 3;
+        const padY = 2.5;
+        const r = { l: x - tw / 2 - padX, r: x + tw / 2 + padX, t: y - th / 2 - padY, b: y + th / 2 + padY };
+        return rectsOverlap(r, placedContour) ? null : r;
+      }
+
+      ctx.font = `700 ${contourSize}px system-ui, sans-serif`;
+
+      for (let i = 0; i < rightChosen.length; i++) {
+        const pt = rightChosen[i];
+        const nearTip = i > rightChosen.length * 0.72;
+        const pool = nearTip ? tipPhrases : contourPhrases;
+        const textR = pool[i % pool.length];
+        const textL = pool[(i + 2) % pool.length];
+        const twR = ctx.measureText(textR).width;
+        const twL = ctx.measureText(textL).width;
+        const th = contourSize * 1.05;
+
+        if (i === 0 || i === rightChosen.length - 1) {
+          const rect = canPlaceContour(cx, pt.y, twR, th);
+          if (rect) {
+            placedContour.push(rect);
+            rightContour.push({
+              text: textR, x: cx, y: pt.y, size: contourSize,
+              color: colors[i % colors.length], alpha: 0, target: 1, phase: Math.random() * 6.28
+            });
+          }
+        } else {
+          const rx = cx + pt.dx;
+          const lx = cx - pt.dx;
+          const rRect = canPlaceContour(rx, pt.y, twR, th);
+          const lRect = canPlaceContour(lx, pt.y, twL, th);
+          if (rRect && lRect && !rectsOverlap(rRect, [lRect])) {
+            placedContour.push(rRect, lRect);
+            rightContour.push({
+              text: textR, x: rx, y: pt.y, size: contourSize,
+              color: rand(colors), alpha: 0, target: 1, phase: Math.random() * 6.28
+            });
+            leftContour.push({
+              text: textL, x: lx, y: pt.y, size: contourSize,
+              color: rand(colors), alpha: 0, target: 1, phase: Math.random() * 6.28
+            });
+          } else if (nearTip) {
+            // Якщо пара вже не поміщається біля самого вістря, ставимо одне слово рівно по центру
+            const cRect = canPlaceContour(cx, pt.y, twR, th);
+            if (cRect) {
+              placedContour.push(cRect);
+              rightContour.push({
+                text: textR, x: cx, y: pt.y, size: contourSize,
+                color: rand(colors), alpha: 0, target: 1, phase: Math.random() * 6.28
+              });
+            }
+          }
+        }
+      }
+
+      contour.push(...rightContour, ...leftContour.reverse());
+
+      // 2. РІВНОМІРНЕ ЗАПОВНЕННЯ ВСЕРЕДИНІ
+      const innerScale = scale * 0.8;
+      const innerCy = cy + scale * 0.2;
+      const innerPoly = makeHeartPolygon(cx, innerCy, innerScale, 720);
+
+      let minY = Infinity, maxY = -Infinity;
+      for (const p of innerPoly) {
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+
+      const rowStep = innerSize * 1.9;
+      const gap = innerSize * 1.05;
+
+      for (let y = minY + rowStep * 0.7; y <= maxY - rowStep * 0.5; y += rowStep) {
+        let spans = getSpansAtY(innerPoly, y);
+        if (y >= zTop && y <= zBottom) {
+          spans = subtractZone(spans, zLeft, zRight);
+        }
+        for (const [l, r] of spans) {
+          inner.push(...fillSpanEvenly(l, r, y, innerSize, gap, phrases, placedContour));
+        }
+      }
+
+      for (let i = inner.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [inner[i], inner[j]] = [inner[j], inner[i]];
+      }
+
+      contourLen = contour.length;
+      items = contour.concat(inner);
+      shown = 0;
+    }
+
+    function loop(now) {
+      const { w, h } = getViewport();
+      ctx.clearRect(0, 0, w, h);
+
+      const delay = shown < contourLen ? 40 : 18;
+      if (shown < items.length && now - lastTime > delay) {
+        shown++;
+        lastTime = now;
+      }
+
+      pulse += 0.02;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (let i = 0; i < shown; i++) {
+        const it = items[i];
+        it.alpha += (it.target - it.alpha) * 0.1;
+        const glow = 0.88 + 0.12 * Math.sin(pulse * 2 + it.phase);
+        ctx.save();
+        ctx.globalAlpha = it.alpha * glow;
+        ctx.font = `600 ${it.size}px system-ui, sans-serif`;
+        ctx.fillStyle = it.color;
+        ctx.shadowColor = it.color;
+        ctx.shadowBlur = 7;
+        ctx.fillText(it.text, it.x, it.y);
+        ctx.restore();
+      }
+
+      if (centerObj && shown >= Math.floor(contourLen * 0.65)) {
+        centerObj.alpha += (1 - centerObj.alpha) * 0.05;
+        const s = 1 + 0.03 * Math.sin(pulse * 2);
+        ctx.save();
+        ctx.translate(centerObj.x, centerObj.y);
+        ctx.scale(s, s);
+        ctx.globalAlpha = centerObj.alpha;
+        ctx.font = `800 ${centerObj.size}px system-ui, sans-serif`;
+        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "#ff5c72";
+        ctx.shadowBlur = 22;
+        ctx.fillText(centerObj.text, 0, 0);
+        ctx.restore();
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    function start() {
+      if (started) return;
+      started = true;
+      intro.classList.add('hide');
+      resize();
+      build();
+      lastTime = performance.now();
+      requestAnimationFrame(loop);
+    }
+
+    intro.addEventListener('click', start);
+    openBtn.addEventListener('click', start);
+    window.addEventListener('resize', () => {
+      if (started) {
+        resize();
+        build();
+        shown = items.length;
+        if (centerObj) centerObj.alpha = 1;
+      }
+    });
+  </script>
+</body>
+</html>
